@@ -1,0 +1,5 @@
+# Concept
+A simple Renderer for Isometric Islands
+
+## Format of Islands
+[z[y[x]]]

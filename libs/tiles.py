@@ -4,7 +4,7 @@ pygame.init()
 
 class TileSet:
     def __init__(self, image_path, tile_width, tile_height):
-        self.image = pygame.image.load(image_path).convert_alpha()
+        self.image = pygame.image.load(image_path)#.convert_alpha()
         self.tile_width = tile_width
         self.tile_height = tile_height
 
