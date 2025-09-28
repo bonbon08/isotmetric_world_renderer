@@ -1,5 +1,5 @@
 import pygame
-from libs import tiles
+from libs import tiles, maploader
 import random
 
 
@@ -10,49 +10,22 @@ screen = pygame.display.set_mode((640,640))
 pygame.display.set_caption("Istometric_Renderer")
 clock = pygame.time.Clock()
 startpos_x=round((640/2)-8*scale)#312
-"""wmap = [
-    [
-        [
-            1, 1
-        ],
-        [
-            1, 1
-        ]
-    ],
-    [
-        [
-            1, 1
-        ],
-        [
-            1, 1
-        ]
-    ]
-]"""
-def create_wmap(x,y,z):
-    wmap = []
-    for _ in range(z):
-        temp1=[]
-        for _ in range(y):
-            temp2=[]
-            for _ in range(x):
-                temp2.append(random.randint(1,17))
-            temp1.append(temp2)
-        wmap.append(temp1)
-    return wmap
-wmap = create_wmap(4,4,5)
+#wmap = create_wmap(4,4,5)
+wmap = maploader.world_map((8,8,8))
+wmap.create_island()
+
 run = True
 while run:
     screen.fill((0, 0, 255))
-    wmap = create_wmap(4,4,5)
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             run = False
-    startpos_y = len(wmap)*8*scale+8
+    startpos_y = len(wmap.wmap)*8*scale+8
     zcordcount = 0
     ycordcount = 0
     xcordcount = 0
     i = 0
-    for zcord in wmap:
+    for zcord in wmap.wmap:
         for ycord in zcord:
             for xcord in ycord:
                 x = startpos_x + 8*xcordcount*scale - 8*ycordcount*scale
