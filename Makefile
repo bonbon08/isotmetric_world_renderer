@@ -1,30 +1,48 @@
+# make            engine library and all examples
+# make run        start an example: make run GAME=islands
+# make check      all tests
+# Every examples/NAME.c becomes the program build/NAME.
 CC      ?= cc
 CFLAGS  ?= -O3 -march=native -g
-CFLAGS  += -std=c11 -Wall -Wextra -MMD -MP $(shell pkg-config --cflags sdl3 gl)
-LDLIBS  += $(shell pkg-config --libs sdl3 gl) -lm
+GAME    ?= islands
+B       ?= build
+ALL     := -std=c11 -Wall -Wextra -MMD -MP -Iinclude $(CFLAGS) $(shell pkg-config --cflags sdl3 gl)
+LIBS    := $(shell pkg-config --libs sdl3 gl) -lm
 
-OBJ := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c))
+OBJ   := $(patsubst src/%.c,$(B)/obj/%.o,$(wildcard src/*.c))
+GAMES := $(patsubst examples/%.c,$(B)/%,$(wildcard examples/*.c))
 
-iso_world: $(OBJ)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+all: $(B)/libiso.a $(GAMES)
 
-build/%.o: src/%.c | build
-	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/libiso.a: $(OBJ)
+	rm -f $@
+	$(AR) rcs $@ $^
 
-build/test_world: tests/test_world.c build/world.o | build
-	$(CC) $(CFLAGS) -Isrc -o $@ $^ -lm
+$(B)/obj/%.o: src/%.c
+	@mkdir -p $(@D)
+	$(CC) $(ALL) -c -o $@ $<
 
-build:
-	mkdir -p $@
+$(B)/%: examples/%.c $(B)/libiso.a
+	$(CC) $(ALL) -o $@ $< $(B)/libiso.a $(LDFLAGS) $(LIBS)
 
-.PHONY: run check clean
-run: iso_world
-	./iso_world
+$(B)/test_%: tests/test_%.c $(B)/libiso.a
+	$(CC) $(ALL) -Isrc -o $@ $< $(B)/libiso.a $(LDFLAGS) $(LIBS)
 
-check: build/test_world
-	printf '%s\n' 1 2 3 4 | xargs -P 4 -n 1 ./build/test_world
+run: $(B)/$(GAME)
+	./$(B)/$(GAME)
+
+SEEDS := check-1 check-2 check-3 check-4
+.PHONY: all run check check-engine $(SEEDS) clean
+check:
+	@$(MAKE) --no-print-directory -j4 $(SEEDS) check-engine
+
+$(SEEDS): check-%: $(B)/test_world
+	./$(B)/test_world $*
+
+check-engine: $(B)/test_engine
+	ISO_FRAMES=100000 ./$(B)/test_engine $(B)
 
 clean:
 	rm -rf build iso_world
 
--include $(wildcard build/*.d)
+-include $(wildcard $(B)/*.d $(B)/obj/*.d)

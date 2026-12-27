@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { W = 2 * CHUNK * 8 + 32, H = CHUNK * 8 + WORLD_H * 8 + 32 };
+enum { W = 2 * CHUNK * 8 + 32, H = CHUNK * 8 + ISO_HEIGHT * 8 + 32 };
 static int32_t full[H][W], culled[H][W];
 
 static const char *mask[16] = {
@@ -20,7 +20,7 @@ static const char *mask[16] = {
 
 static void draw(int32_t img[H][W], int x, int y, int z, bool opaque)
 {
-    int sx = W / 2 - 8 + 8 * (x - y), sy = 8 * WORLD_H + 4 * (x + y) - 8 * z;
+    int sx = W / 2 - 8 + 8 * (x - y), sy = 8 * ISO_HEIGHT + 4 * (x + y) - 8 * z;
     for (int j = 0; j < 16; j++)
         for (int i = 0; i < 16; i++)
             if (mask[j][i] == '#' && (opaque || (i ^ j) & 1))
@@ -36,31 +36,39 @@ int main(int argc, char **argv)
 
     for (int s = 1; s < argc; s++) {
         uint32_t seed = (uint32_t)strtoul(argv[s], NULL, 10);
+        WorldDesc w = { .kind = WORLD_NATURAL, .seed = seed };
         for (int cx = -12; cx < 12; cx++)
             for (int cy = -12; cy < 12; cy++) {
-                world_generate(seed, cx, cy, &a);
+                world_generate(&w, cx, cy, &a);
                 for (int axis = 0; axis < 2; axis++) {
-                    world_generate(seed, cx + !axis, cy + axis, &b);
+                    world_generate(&w, cx + !axis, cy + axis, &b);
                     for (int i = 0; i < PAD; i++)
                         for (int k = 0; k < 2; k++) {
                             const uint8_t *p = axis ? a.block[i][CHUNK + k] : a.block[CHUNK + k][i];
                             const uint8_t *q = axis ? b.block[i][k] : b.block[k][i];
-                            if (memcmp(p, q, WORLD_H)) {
+                            if (memcmp(p, q, ISO_HEIGHT)) {
                                 printf("FAIL seam: seed %u chunk %d,%d axis %d\n", seed, cx, cy, axis);
                                 return 1;
                             }
                         }
                 }
 
-                int n = world_mesh(seed, cx, cy, &a, inst);
+                // Dig holes and float blocks, as games do.
+                for (int k = 0; k < 400; k++) {
+                    int i = rand() % PAD, j = rand() % PAD, z = rand() % 50;
+                    a.block[i][j][z] = rand() % 4 ? ISO_AIR : ISO_STONE;
+                    world_refresh_column(&a, i, j);
+                }
+
+                int n = world_mesh(&w, cx, cy, &a, inst);
                 memset(full, 0, sizeof full);
                 memset(culled, 0, sizeof culled);
                 // The border in front may hide blocks, so both images get it.
                 for (int x = 0; x <= CHUNK; x++)
                     for (int y = 0; y <= CHUNK; y++)
-                        for (int z = 0; z < WORLD_H; z++) {
+                        for (int z = 0; z < ISO_HEIGHT; z++) {
                             uint8_t t = a.block[x + 1][y + 1][z];
-                            if (t == B_AIR)
+                            if (t == ISO_AIR)
                                 continue;
                             draw(full, x, y, z, block_opaque(t));
                             solid += x < CHUNK && y < CHUNK;
@@ -69,7 +77,7 @@ int main(int argc, char **argv)
                 for (int x = 0; x <= CHUNK; x++)
                     for (int y = 0; y <= CHUNK; y++) {
                         if (x == CHUNK || y == CHUNK) {
-                            for (int z = 0; z < WORLD_H; z++)
+                            for (int z = 0; z < ISO_HEIGHT; z++)
                                 if (a.block[x + 1][y + 1][z])
                                     draw(culled, x, y, z, block_opaque(a.block[x + 1][y + 1][z]));
                             continue;

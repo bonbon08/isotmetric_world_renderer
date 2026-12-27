@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "map.h"
 #include "render.h"
-#include "world.h"
 
 // Chunks live in a table that wraps around in both directions, so a lookup is
 // one array access. It works as long as the loaded area spans < TABLE chunks.
@@ -23,6 +23,7 @@ typedef enum { EMPTY, REQUESTED, READY } State;
 typedef struct {
     int cx, cy;
     State state;
+    bool changed;             // edited since it was requested or built
     int count;
     uint8_t zmin, zmax;
     Mesh mesh;
@@ -47,15 +48,17 @@ static int loaded;
 
 static SDL_Thread *workers[MAX_WORKERS];
 static int worker_count;
-static uint32_t wake;
 
 static SDL_Mutex *lock;       // guards everything below
 static SDL_Condition *has_jobs;
 static Job jobs[TABLE * TABLE];   // sorted far to near, workers take the last
 static int job_count;
 static Result *results, **results_tail = &results;
-static uint32_t world_seed, epoch;
+static uint32_t epoch;
 static bool quitting;
+
+static int changed_count;     // READY chunks with `changed` set
+static Instance *scratch;     // for rebuilding on the main thread
 
 static inline Chunk *slot(int cx, int cy) { return &table[cy & (TABLE - 1)][cx & (TABLE - 1)]; }
 
@@ -75,11 +78,11 @@ static int SDLCALL worker(void *unused)
         if (quitting)
             break;
         Job job = jobs[--job_count];
-        uint32_t seed = world_seed, ep = epoch;
+        uint32_t ep = epoch;
         SDL_UnlockMutex(lock);
 
-        world_generate(seed, job.cx, job.cy, blocks);
-        int n = world_mesh(seed, job.cx, job.cy, blocks, inst);
+        WorldDesc w = map_build(job.cx, job.cy, blocks);
+        int n = world_mesh(&w, job.cx, job.cy, blocks, inst);
         Result *r = SDL_malloc(sizeof *r + (size_t)n * sizeof *inst);
         if (!r)
             abort();
@@ -87,13 +90,8 @@ static int SDLCALL worker(void *unused)
         memcpy(r->inst, inst, (size_t)n * sizeof *inst);
 
         SDL_LockMutex(lock);
-        bool first = !results;
         *results_tail = r;
         results_tail = &r->next;
-        if (first) {
-            SDL_Event ev = { .type = wake };
-            SDL_PushEvent(&ev);
-        }
     }
     SDL_UnlockMutex(lock);
     SDL_free(blocks);
@@ -101,13 +99,13 @@ static int SDLCALL worker(void *unused)
     return 0;
 }
 
-bool stream_init(uint32_t seed, uint32_t wake_event)
+bool stream_init(void)
 {
-    world_seed = seed;
-    wake = wake_event;
+    quitting = false;
+    scratch = SDL_malloc(MAX_INSTANCES * sizeof *scratch);
     lock = SDL_CreateMutex();
     has_jobs = SDL_CreateCondition();
-    if (!lock || !has_jobs)
+    if (!lock || !has_jobs || !scratch)
         return false;
     int n = SDL_clamp(SDL_GetNumLogicalCPUCores() - 1, 1, MAX_WORKERS);
     for (int i = 0; i < n; i++) {
@@ -120,8 +118,11 @@ bool stream_init(uint32_t seed, uint32_t wake_event)
 
 static void unload(Chunk *c)
 {
-    if (c->state == READY)
+    if (c->state == READY) {
         loaded--;
+        changed_count -= c->changed;
+    }
+    c->changed = false;
     render_free(&c->mesh);
     c->state = EMPTY;
 }
@@ -143,22 +144,30 @@ static void unload_all(void)
 
 void stream_quit(void)
 {
+    if (!lock)
+        return;
     SDL_LockMutex(lock);
     quitting = true;
     SDL_BroadcastCondition(has_jobs);
     SDL_UnlockMutex(lock);
     for (int i = 0; i < worker_count; i++)
         SDL_WaitThread(workers[i], NULL);
+    worker_count = job_count = 0;
     free_results(results);
+    results = NULL;
+    results_tail = &results;
     unload_all();
+    have_requested = false;
+    SDL_free(scratch);
+    scratch = NULL;
     SDL_DestroyCondition(has_jobs);
     SDL_DestroyMutex(lock);
+    lock = NULL;
 }
 
-void stream_reseed(uint32_t seed)
+void stream_reset(void)
 {
     SDL_LockMutex(lock);
-    world_seed = seed;
     epoch++;                  // chunks still being generated become stale
     job_count = 0;
     SDL_UnlockMutex(lock);
@@ -167,12 +176,12 @@ void stream_reseed(uint32_t seed)
 }
 
 // A chunk covers 128 * e +- 128 horizontally and, over all possible heights,
-// 64 * d - 8 * WORLD_H .. 64 * d + 128 vertically.
+// 64 * d - 8 * ISO_HEIGHT .. 64 * d + 128 vertically.
 static Range visible_range(const View *v)
 {
     return (Range){
         .d0 = (int)floor(v->top / 64) - 1,
-        .d1 = (int)ceil((v->bottom + 8 * WORLD_H) / 64),
+        .d1 = (int)ceil((v->bottom + 8 * ISO_HEIGHT) / 64),
         .e0 = (int)floor(v->left / 128),
         .e1 = (int)ceil(v->right / 128),
     };
@@ -191,7 +200,7 @@ static bool inside(Range r, int cx, int cy)
 
 bool stream_fits(double w, double h)
 {
-    double diagonals = h / 64 + WORLD_H / 8.0 + 3 + w / 128 + 2;
+    double diagonals = h / 64 + ISO_HEIGHT / 8.0 + 3 + w / 128 + 2;
     return diagonals / 2 + 2 * KEEP < TABLE;
 }
 
@@ -240,7 +249,21 @@ static void request_missing(Range view)
     SDL_UnlockMutex(lock);
 }
 
-static bool take_results(void)
+static void set_mesh(Chunk *c, const Instance *inst, int count)
+{
+    c->zmin = 255;
+    c->zmax = 0;
+    for (int i = 0; i < count; i++) {
+        c->zmin = SDL_min(c->zmin, inst[i].z);
+        c->zmax = SDL_max(c->zmax, inst[i].z);
+    }
+    render_free(&c->mesh);
+    c->count = count;
+    if (count)
+        c->mesh = render_upload(inst, count);
+}
+
+static void take_results(void)
 {
     // Detach a bounded batch so a burst of chunks cannot stall a frame.
     SDL_LockMutex(lock);
@@ -249,37 +272,47 @@ static bool take_results(void)
         end = &(*end)->next;
     results = *end;
     *end = NULL;
-    if (!results) {
+    if (!results)
         results_tail = &results;
-    } else {
-        SDL_Event ev = { .type = wake };
-        SDL_PushEvent(&ev);
-    }
     uint32_t ep = epoch;
     SDL_UnlockMutex(lock);
 
-    bool any = false;
     for (Result *r = batch; r; r = r->next) {
         Chunk *c = slot(r->cx, r->cy);
         if (r->epoch != ep || c->state != REQUESTED || c->cx != r->cx || c->cy != r->cy)
             continue;
-        c->zmin = 255;
-        c->zmax = 0;
-        for (int i = 0; i < r->count; i++) {
-            c->zmin = SDL_min(c->zmin, r->inst[i].z);
-            c->zmax = SDL_max(c->zmax, r->inst[i].z);
-        }
-        c->count = r->count;
-        c->mesh = render_upload(r->inst, r->count);
+        set_mesh(c, r->inst, r->count);
         c->state = READY;
         loaded++;
-        any = true;
+        changed_count += c->changed;
     }
     free_results(batch);
-    return any;
 }
 
-bool stream_update(const View *v)
+void stream_touch(int cx, int cy)
+{
+    Chunk *c = slot(cx, cy);
+    if (c->state == EMPTY || c->changed || c->cx != cx || c->cy != cy)
+        return;
+    c->changed = true;
+    changed_count += c->state == READY;
+}
+
+// Done right away rather than by a worker, so edits show without a delay.
+static void rebuild_changed(void)
+{
+    for (int i = 0; changed_count && i < TABLE * TABLE; i++) {
+        Chunk *c = &table[0][0] + i;
+        if (c->state != READY || !c->changed)
+            continue;
+        int n = world_mesh(map_world(), c->cx, c->cy, map_chunk(c->cx, c->cy), scratch);
+        set_mesh(c, scratch, n);
+        c->changed = false;
+        changed_count--;
+    }
+}
+
+void stream_update(const View *v)
 {
     Range r = visible_range(v);
     if (!have_requested || memcmp(&r, &requested, sizeof r)) {
@@ -287,10 +320,11 @@ bool stream_update(const View *v)
         have_requested = true;
         request_missing(r);
     }
-    return take_results();
+    take_results();
+    rebuild_changed();
 }
 
-StreamStats stream_draw(const View *v, float zoom)
+StreamStats stream_draw(const View *v, float zoom, double depth0)
 {
     StreamStats s = { .loaded = loaded, .complete = true };
     Range r = visible_range(v);
@@ -306,10 +340,11 @@ StreamStats stream_draw(const View *v, float zoom)
                 continue;
             }
             double x = 128.0 * e, y = 64.0 * d;
-            if (y + 128 - 8 * c->zmin <= v->top || y - 8 - 8 * c->zmax >= v->bottom)
+            if (!c->count || y + 128 - 8 * c->zmin <= v->top || y - 8 - 8 * c->zmax >= v->bottom)
                 continue;
             render_chunk(c->mesh, c->count,
-                         (float)((x - v->left) * (double)zoom), (float)((y - v->top) * (double)zoom));
+                         (float)((x - v->left) * (double)zoom), (float)((y - v->top) * (double)zoom),
+                         (float)(CHUNK * (double)d - depth0));
             s.drawn++;
             s.instances += c->count;
         }

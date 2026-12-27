@@ -3,6 +3,34 @@
 #include <math.h>
 #include <string.h>
 
+// ---------------------------------------------------------------- blocks
+
+BlockLook world_blocks[256] = {
+    [ISO_AIR]             = { .see_through = true, .passable = true },
+    [ISO_GRASS]          = {  1, {128, 128, 128} },
+    [ISO_DIRT]           = { 10, {128, 128, 128} },
+    [ISO_STONE]          = {  5, {128, 128, 128} },
+    [ISO_SAND]           = {  5, {222, 204, 150} },
+    [ISO_SNOW]           = {  5, {232, 246, 245} },
+    [ISO_WATER]          = { 11, {128, 128, 128}, .liquid = true, .passable = true },
+    [ISO_ICE]            = {  5, {165, 215, 240} },
+    [ISO_LOG]            = {  4, {128, 128, 128} },
+    [ISO_LEAVES]         = {  6, { 90, 112, 100}, .see_through = true, .passable = true },
+    [ISO_LEAVES_AUTUMN]  = {  6, {200, 100,  70}, .see_through = true, .passable = true },
+    [ISO_PINE]           = {  6, { 55,  88, 120}, .see_through = true, .passable = true },
+    [ISO_PINE_SNOW]      = {  6, {150, 135, 250}, .see_through = true, .passable = true },
+    [ISO_CACTUS]         = {  5, { 95, 180,  85} },
+    [ISO_TUFT]           = { 17, { 50,  95, 100}, .see_through = true, .passable = true },
+    [ISO_FLOWER]         = { 18, {128,  60, 250}, .see_through = true, .passable = true },
+    [ISO_DEADBUSH]       = { 19, { 80,  60,  90}, .see_through = true, .passable = true },
+    [ISO_FARMLAND]       = {  9, {128, 128, 128} },
+    [ISO_FARMLAND_WET]   = { 10, {128, 128, 128} },
+    [ISO_ORANGE]         = { 16, {128, 128, 128} },
+    [ISO_STRIPED]        = { 12, {128, 128, 128} },
+    [ISO_WHEAT]          = { 20, {128, 128, 128}, .see_through = true, .passable = true },
+    [ISO_FRAME]          = {  8, {128, 128, 128}, .see_through = true, .passable = true },
+};
+
 // ---------------------------------------------------------------- noise
 
 static inline uint32_t hash2(uint32_t seed, int32_t x, int32_t y)
@@ -30,7 +58,7 @@ static inline float grad(uint32_t h, float x, float y)
 }
 
 // Gradient noise, roughly -1..1.
-static float noise(uint32_t seed, double x, double y)
+float world_noise(uint32_t seed, double x, double y)
 {
     double fx = floor(x), fy = floor(y);
     int ix = (int)fx, iy = (int)fy;
@@ -49,7 +77,7 @@ static float fbm(uint32_t seed, double x, double y, int octaves)
 {
     float sum = 0, amp = 0.5f;
     for (int i = 0; i < octaves; i++) {
-        sum += amp * noise(seed + (uint32_t)i * 1013u, x, y);
+        sum += amp * world_noise(seed + (uint32_t)i * 1013u, x, y);
         x = x * 2.03 + 17.3;
         y = y * 2.03 - 9.1;
         amp *= 0.5f;
@@ -61,7 +89,7 @@ static float ridged(uint32_t seed, double x, double y, int octaves)
 {
     float sum = 0, amp = 0.55f;
     for (int i = 0; i < octaves; i++) {
-        float n = 1 - fabsf(noise(seed + (uint32_t)i * 7919u, x, y));
+        float n = 1 - fabsf(world_noise(seed + (uint32_t)i * 7919u, x, y));
         sum += amp * n * n;
         x = x * 2.07 + 5.7;
         y = y * 2.07 + 3.3;
@@ -89,46 +117,30 @@ int world_height(uint32_t seed, int xi, int yi)
     double x = xi, y = yi;
 
     // Warp the coordinates so coastlines and ridges meander.
-    double wx = x + 22 * noise(seed + 1, x / 130, y / 130);
-    double wy = y + 22 * noise(seed + 2, x / 130, y / 130);
+    double wx = x + 22 * world_noise(seed + 1, x / 130, y / 130);
+    double wy = y + 22 * world_noise(seed + 2, x / 130, y / 130);
 
     float land = fbm(seed + 10, wx / 420, wy / 420, 4) + 0.10f;
-    float h = SEA + 2 + 34 * land;
+    float h = ISO_SEA + 2 + 34 * land;
     if (land > 0)   // flatten lowlands so there is room for plains
-        h = SEA + 2 + 34 * land * smooth(-0.1f, 0.45f, land);
+        h = ISO_SEA + 2 + 34 * land * smooth(-0.1f, 0.45f, land);
 
     float inland = smooth(0.02f, 0.25f, land);
     h += 5.5f * inland * (fbm(seed + 20, x / 70, y / 70, 3) + 0.25f);
 
-    float range = smooth(0.0f, 0.35f, noise(seed + 30, wx / 380, wy / 380));
+    float range = smooth(0.0f, 0.35f, world_noise(seed + 30, wx / 380, wy / 380));
     if (range > 0 && inland > 0) {
         float r = ridged(seed + 40, wx / 150, wy / 150, 4);
         h += 46 * range * inland * smooth(0.45f, 1.0f, r);
     }
 
     // Rivers follow the zero line of a noise field and fade out in mountains.
-    float river = fabsf(noise(seed + 50, wx / 260, wy / 260));
+    float river = fabsf(world_noise(seed + 50, wx / 260, wy / 260));
     float carve = 1 - smooth(0.015f, 0.10f, river);
-    if (carve > 0 && h > SEA - 3)
-        h += (SEA - 3 - h) * carve * (1 - smooth(SEA + 14, SEA + 28, h));
+    if (carve > 0 && h > ISO_SEA - 3)
+        h += (ISO_SEA - 3 - h) * carve * (1 - smooth(ISO_SEA + 14, ISO_SEA + 28, h));
 
-    return (int)clampf(h, 2, WORLD_H - 12);
-}
-
-void world_find_spawn(uint32_t seed, int *x, int *y)
-{
-    for (int r = 0; r < 4000; r += 16)
-        for (int i = 0; i < 16; i++) {
-            float a = (float)i * 0.3926991f;
-            int px = (int)((float)r * cosf(a)), py = (int)((float)r * sinf(a));
-            int h = world_height(seed, px, py);
-            if (h > SEA + 1 && h < SEA + 12) {
-                *x = px;
-                *y = py;
-                return;
-            }
-        }
-    *x = *y = 0;
+    return (int)clampf(h, 2, ISO_HEIGHT - 12);
 }
 
 // Trees can reach REACH blocks sideways, and picking a surface looks at the
@@ -137,19 +149,19 @@ enum { REACH = 2, COLS = PAD + 2 * REACH + 2, COL0 = -(1 + REACH + 1) };
 
 static bool in_pad(int x, int y) { return x >= -1 && x <= CHUNK && y >= -1 && y <= CHUNK; }
 
-static void put(ChunkBlocks *c, int x, int y, int z, Block b)
+static void put(ChunkBlocks *c, int x, int y, int z, IsoBlock b)
 {
-    if (!in_pad(x, y) || z < 0 || z >= WORLD_H)
+    if (!in_pad(x, y) || z < 0 || z >= ISO_HEIGHT)
         return;
     uint8_t *cell = &c->block[x + 1][y + 1][z];
-    if (*cell != B_AIR && b != B_LOG)
+    if (*cell != ISO_AIR && b != ISO_LOG)
         return;
     *cell = b;
     if (z > c->top[x + 1][y + 1])
         c->top[x + 1][y + 1] = (uint8_t)z;
 }
 
-static void leaf_disc(ChunkBlocks *c, int x, int y, int z, int r, bool corners, Block b)
+static void leaf_disc(ChunkBlocks *c, int x, int y, int z, int r, bool corners, IsoBlock b)
 {
     for (int dx = -r; dx <= r; dx++)
         for (int dy = -r; dy <= r; dy++)
@@ -157,29 +169,29 @@ static void leaf_disc(ChunkBlocks *c, int x, int y, int z, int r, bool corners, 
                 put(c, x + dx, y + dy, z, b);
 }
 
-static void broadleaf(ChunkBlocks *c, int x, int y, int z, uint32_t h, Block leaves)
+static void broadleaf(ChunkBlocks *c, int x, int y, int z, uint32_t h, IsoBlock leaves)
 {
     int trunk = 3 + (int)(h % 3);
     for (int i = 0; i < trunk; i++)
-        put(c, x, y, z + i, B_LOG);
+        put(c, x, y, z + i, ISO_LOG);
     z += trunk;
     leaf_disc(c, x, y, z - 1, h >> 8 & 1 ? 2 : 1, false, leaves);
     leaf_disc(c, x, y, z, 1, true, leaves);
     leaf_disc(c, x, y, z + 1, 1, false, leaves);
 }
 
-static void pine(ChunkBlocks *c, int x, int y, int z, uint32_t h, Block leaves)
+static void pine(ChunkBlocks *c, int x, int y, int z, uint32_t h, IsoBlock leaves)
 {
     int trunk = 5 + (int)(h % 3);
     for (int i = 0; i < trunk; i++)
-        put(c, x, y, z + i, B_LOG);
+        put(c, x, y, z + i, ISO_LOG);
     for (int i = 2; i < trunk; i++)
         leaf_disc(c, x, y, z + i, (trunk - i) % 2 ? 1 : (i < 4 ? 2 : 1), false, leaves);
     put(c, x, y, z + trunk, leaves);
     put(c, x, y, z + trunk + 1, leaves);
 }
 
-void world_generate(uint32_t seed, int cx, int cy, ChunkBlocks *c)
+static void generate_natural(uint32_t seed, int cx, int cy, ChunkBlocks *c)
 {
     int ox = cx * CHUNK + COL0, oy = cy * CHUNK + COL0;
     uint8_t hmap[COLS][COLS];
@@ -198,7 +210,7 @@ void world_generate(uint32_t seed, int cx, int cy, ChunkBlocks *c)
             float r = hash01(seed + 60, wx, wy);
             float edge = (r - 0.5f) * 0.05f;  // dithers biome borders
             float temp = fbm(seed + 70, wx / 500.0, wy / 500.0, 2) + edge
-                       - 0.012f * (float)(h > SEA + 6 ? h - SEA - 6 : 0);
+                       - 0.012f * (float)(h > ISO_SEA + 6 ? h - ISO_SEA - 6 : 0);
             float wet = fbm(seed + 80, wx / 300.0, wy / 300.0, 3) + edge;
 
             int lo = h, hi = h;
@@ -209,26 +221,25 @@ void world_generate(uint32_t seed, int cx, int cy, ChunkBlocks *c)
             }
             bool steep = hi - lo > 3;
 
-            Block top = B_GRASS, below = B_DIRT;
-            if (h <= SEA + (r < 0.4f))              top = below = B_SAND;
-            else if (steep && h > SEA + 7)          top = below = B_STONE;
-            else if (temp < -0.27f)                 top = B_SNOW;
-            else if (h > SEA + 25 + (int)(r * 3))   top = below = B_STONE;
-            else if (temp > 0.10f && wet < -0.04f)  top = below = B_SAND;
+            IsoBlock top = ISO_GRASS, below = ISO_DIRT;
+            if (h <= ISO_SEA + (r < 0.4f))              top = below = ISO_SAND;
+            else if (steep && h > ISO_SEA + 7)          top = below = ISO_STONE;
+            else if (temp < -0.27f)                 top = ISO_SNOW;
+            else if (h > ISO_SEA + 25 + (int)(r * 3))   top = below = ISO_STONE;
+            else if (temp > 0.10f && wet < -0.04f)  top = below = ISO_SAND;
 
             if (in_pad(x, y)) {
                 uint8_t *col = c->block[x + 1][y + 1];
                 int soil = h > 3 ? h - 3 : 0;
-                memset(col, B_STONE, (size_t)soil);
+                memset(col, ISO_STONE, (size_t)soil);
                 memset(col + soil, below, (size_t)(h - soil));
                 col[h] = top;
-                if (h < SEA) {
-                    memset(col + h + 1, B_WATER, (size_t)(SEA - h));
+                if (h < ISO_SEA) {
+                    memset(col + h + 1, ISO_WATER, (size_t)(ISO_SEA - h));
                     if (temp < -0.27f)
-                        col[SEA] = B_ICE;
+                        col[ISO_SEA] = ISO_ICE;
                 }
-                c->top[x + 1][y + 1] = (uint8_t)(h < SEA ? SEA : h);
-                c->depth[x + 1][y + 1] = (uint8_t)(h < SEA ? SEA - h : 0);
+                c->top[x + 1][y + 1] = (uint8_t)(h < ISO_SEA ? ISO_SEA : h);
 
                 // Lush and dark when wet, yellowish when warm and dry.
                 uint8_t *t = c->grass_tint[x + 1][y + 1];
@@ -247,7 +258,7 @@ void world_generate(uint32_t seed, int cx, int cy, ChunkBlocks *c)
     for (int i = 1; i < COLS - 1; i++)
         for (int j = 1; j < COLS - 1; j++) {
             int h = hmap[i][j];
-            if (h <= SEA)
+            if (h <= ISO_SEA)
                 continue;
             int wx = ox + i, wy = oy + j, x = COL0 + i, y = COL0 + j;
             float r = hash01(seed + 60, wx, wy);
@@ -257,10 +268,10 @@ void world_generate(uint32_t seed, int cx, int cy, ChunkBlocks *c)
             // Vegetation. A tree must beat all neighbouring candidates, which
             // spaces the trunks without looking at already placed ones.
             uint32_t th = hash2(seed + 90, wx, wy);
-            float forest = smooth(-0.12f, 0.35f, wet + 0.4f * noise(seed + 95, wx / 45.0, wy / 45.0));
-            float density = top == B_GRASS ? 0.004f + 0.13f * forest
-                          : top == B_SNOW && h < SEA + 26 ? 0.003f + 0.07f * forest
-                          : top == B_SAND && below == B_SAND && h > SEA + 2 ? 0.006f : 0;
+            float forest = smooth(-0.12f, 0.35f, wet + 0.4f * world_noise(seed + 95, wx / 45.0, wy / 45.0));
+            float density = top == ISO_GRASS ? 0.004f + 0.13f * forest
+                          : top == ISO_SNOW && h < ISO_SEA + 26 ? 0.003f + 0.07f * forest
+                          : top == ISO_SAND && below == ISO_SAND && h > ISO_SEA + 2 ? 0.006f : 0;
             bool tree = (float)th < density * 4294967296.0f;
             for (int k = 0; tree && k < 9; k++)
                 if (k != 4 && hash2(seed + 90, wx + k / 3 - 1, wy + k % 3 - 1) < th)
@@ -268,64 +279,71 @@ void world_generate(uint32_t seed, int cx, int cy, ChunkBlocks *c)
 
             uint32_t kind = hash2(seed + 91, wx, wy);
             if (tree) {
-                if (top == B_SAND)
+                if (top == ISO_SAND)
                     for (int k = 1; k <= 2 + (int)(kind % 2); k++)
-                        put(c, x, y, h + k, B_CACTUS);
-                else if (top == B_SNOW)
-                    pine(c, x, y, h + 1, kind, B_PINE_SNOW);
+                        put(c, x, y, h + k, ISO_CACTUS);
+                else if (top == ISO_SNOW)
+                    pine(c, x, y, h + 1, kind, ISO_PINE_SNOW);
                 else if (temp + 0.1f * hash01(seed + 92, wx, wy) < -0.05f)
-                    pine(c, x, y, h + 1, kind, B_PINE);
+                    pine(c, x, y, h + 1, kind, ISO_PINE);
                 else
-                    broadleaf(c, x, y, h + 1, kind, kind >> 16 & 7 ? B_LEAVES : B_LEAVES_AUTUMN);
-            } else if (top == B_GRASS) {
-                if (r < 0.10f)      put(c, x, y, h + 1, B_TUFT);
-                else if (r < 0.115f) put(c, x, y, h + 1, B_FLOWER);
-            } else if (top == B_SAND && h > SEA + 2 && r < 0.012f) {
-                put(c, x, y, h + 1, B_DEADBUSH);
+                    broadleaf(c, x, y, h + 1, kind, kind >> 16 & 7 ? ISO_LEAVES : ISO_LEAVES_AUTUMN);
+            } else if (top == ISO_GRASS) {
+                if (r < 0.10f)      put(c, x, y, h + 1, ISO_TUFT);
+                else if (r < 0.115f) put(c, x, y, h + 1, ISO_FLOWER);
+            } else if (top == ISO_SAND && h > ISO_SEA + 2 && r < 0.012f) {
+                put(c, x, y, h + 1, ISO_DEADBUSH);
             }
         }
 }
 
+void world_refresh_column(ChunkBlocks *c, int i, int j)
+{
+    const uint8_t *col = c->block[i][j];
+    int top = ISO_HEIGHT - 1, depth = 0;
+    while (top > 0 && col[top] == ISO_AIR)
+        top--;
+    int surface = top;                    // below leaves hanging over the water
+    while (surface > 0 && world_blocks[col[surface]].passable && !world_blocks[col[surface]].liquid)
+        surface--;
+    while (depth <= surface && world_blocks[col[surface - depth]].liquid)
+        depth++;
+    c->top[i][j] = (uint8_t)top;
+    c->depth[i][j] = (uint8_t)depth;
+}
+
+void world_generate(const WorldDesc *w, int cx, int cy, ChunkBlocks *c)
+{
+    if (w->kind == WORLD_NATURAL) {
+        generate_natural(w->seed, cx, cy, c);
+    } else {
+        memset(c, 0, sizeof *c);
+        memset(c->grass_tint, 108, sizeof c->grass_tint);
+        for (int i = 0; i < PAD; i++)
+            for (int j = 0; j < PAD; j++) {
+                if (w->kind == WORLD_FLAT)
+                    memset(c->block[i][j], w->flat_block, (size_t)w->flat_height);
+                else if (w->kind == WORLD_CUSTOM)
+                    w->fn(cx * CHUNK + i - 1, cy * CHUNK + j - 1, c->block[i][j], w->user);
+            }
+    }
+    for (int i = 0; i < PAD; i++)
+        for (int j = 0; j < PAD; j++)
+            world_refresh_column(c, i, j);
+}
+
 // -------------------------------------------------------------- meshing
 
-bool block_opaque(uint8_t b)
+// Highest z up to which the column is opaque without gaps, -1 if none.
+static int ground(const uint8_t *col)
 {
-    return (b >= B_GRASS && b <= B_LOG) || b == B_CACTUS;
+    int z = 0;
+    while (z < ISO_HEIGHT && block_opaque(col[z]))
+        z++;
+    return z - 1;
 }
 
-static const struct { uint8_t tile, tint[3]; } looks[B_COUNT] = {
-    [B_GRASS]         = {  1, {128, 128, 128} },
-    [B_DIRT]          = { 10, {128, 128, 128} },
-    [B_STONE]         = {  5, {128, 128, 128} },
-    [B_SAND]          = {  5, {222, 204, 150} },
-    [B_SNOW]          = {  5, {232, 246, 245} },
-    [B_WATER]         = { 11, {128, 128, 128} },
-    [B_ICE]           = {  5, {165, 215, 240} },
-    [B_LOG]           = {  4, {128, 128, 128} },
-    [B_LEAVES]        = {  6, { 90, 112, 100} },
-    [B_LEAVES_AUTUMN] = {  6, {200, 100,  70} },
-    [B_PINE]          = {  6, { 55,  88, 120} },
-    [B_PINE_SNOW]     = {  6, {150, 135, 250} },
-    [B_CACTUS]        = {  5, { 95, 180,  85} },
-    [B_TUFT]          = { 17, { 50,  95, 100} },
-    [B_FLOWER]        = { 18, {128,  60, 250} },
-    [B_DEADBUSH]      = { 19, { 80,  60,  90} },
-};
-
-// Highest z up to which the column is opaque without gaps.
-static int ground(const uint8_t *col, int top)
-{
-    int z = top;
-    while (z > SEA && !block_opaque(col[z]))
-        z--;
-    // Skip back below canopies and trunks: only trees leave gaps above ground.
-    for (int k = z; k > SEA; k--)
-        if (!block_opaque(col[k]))
-            z = k - 1;
-    return z;
-}
-
-int world_mesh(uint32_t seed, int cx, int cy, const ChunkBlocks *c, Instance *out)
+int world_mesh(const WorldDesc *w, int cx, int cy, const ChunkBlocks *c, Instance *out)
 {
     Instance *o = out;
 
@@ -339,20 +357,18 @@ int world_mesh(uint32_t seed, int cx, int cy, const ChunkBlocks *c, Instance *ou
             const uint8_t *front = c->block[x + 2][y + 2];
             const uint8_t *backx = c->block[x][y + 1];
             const uint8_t *backy = c->block[x + 1][y];
-            uint32_t h = hash2(seed + 99, cx * CHUNK + x, cy * CHUNK + y);
+            uint32_t h = hash2(w->seed + 99, cx * CHUNK + x, cy * CHUNK + y);
 
-            // Terrain is solid, so nothing below the lowest neighbour shows.
+            // Nothing shows below the lowest gap in this column and the two in front.
             int top = c->top[x + 1][y + 1];
-            int z = ground(col, top);
-            int zr = ground(right, c->top[x + 2][y + 1]);
-            int zl = ground(left, c->top[x + 1][y + 2]);
+            int z = ground(col), zr = ground(right), zl = ground(left);
             z = z < zr ? z : zr;
             z = z < zl ? z : zl;
-            for (; z <= top; z++) {
+            for (z = z < 0 ? 0 : z; z <= top; z++) {
                 uint8_t b = col[z];
-                if (b == B_AIR)
+                if (b == ISO_AIR)
                     continue;
-                if (z + 1 < WORLD_H) {
+                if (z + 1 < ISO_HEIGHT) {
                     // Hidden behind the block that sits on the same pixels, or
                     // with all three visible faces covered.
                     if (block_opaque(front[z + 1]) ||
@@ -361,19 +377,19 @@ int world_mesh(uint32_t seed, int cx, int cy, const ChunkBlocks *c, Instance *ou
                 }
 
                 // Height and contact shading make flat coloured steps readable.
-                int light = 236 + (z - SEA) * 3 / 4;
-                if (z + 1 < WORLD_H)
+                int light = 236 + (z - ISO_SEA) * 3 / 4;
+                if (z + 1 < ISO_HEIGHT)
                     light -= 20 * block_opaque(backx[z + 1]) + 20 * block_opaque(backy[z + 1]);
                 light += (int)(h >> 4 & 7) - 4;
 
-                const uint8_t *tint = looks[b].tint;
-                int tile = looks[b].tile;
+                const uint8_t *tint = world_blocks[b].tint;
+                int tile = world_blocks[b].tile;
                 int rgb[3] = { tint[0], tint[1], tint[2] };
-                if (b == B_GRASS) {
+                if (b == ISO_GRASS) {
                     tile += (int)(h % 3);
                     for (int k = 0; k < 3; k++)
                         rgb[k] = c->grass_tint[x + 1][y + 1][k];
-                } else if (b == B_WATER) {
+                } else if (b == ISO_WATER) {
                     int d = c->depth[x + 1][y + 1];
                     d = d > 10 ? 10 : d;
                     rgb[0] = 132 - 7 * d;

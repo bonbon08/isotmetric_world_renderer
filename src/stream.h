@@ -4,7 +4,6 @@
 #define STREAM_H_
 
 #include <stdbool.h>
-#include <stdint.h>
 
 // The world as seen by the camera: the area left..right, top..bottom in
 // unzoomed pixels, where block (x, y, z) sits at (8(x - y), 4(x + y) - 8z).
@@ -15,17 +14,17 @@ typedef struct {
     bool complete;            // every chunk in view is loaded
 } StreamStats;
 
-// `wake_event` is an SDL event type pushed when finished chunks are waiting.
-bool stream_init(uint32_t seed, uint32_t wake_event);
+bool stream_init(void);
 void stream_quit(void);
-void stream_reseed(uint32_t seed);
+void stream_reset(void);              // the world was replaced
+void stream_touch(int cx, int cy);    // blocks in or next to this chunk changed
 
 // Whether a view of this size (unzoomed pixels) fits the chunk table.
 bool stream_fits(double view_width, double view_height);
 
-// Takes in finished chunks and requests missing ones. Returns true if there
-// is something new to draw.
-bool stream_update(const View *v);
-StreamStats stream_draw(const View *v, float zoom);
+// Takes in finished chunks, rebuilds changed ones and requests missing ones.
+void stream_update(const View *v);
+// `depth0` is the x + y + z that ends up in the middle of the depth range.
+StreamStats stream_draw(const View *v, float zoom, double depth0);
 
 #endif
