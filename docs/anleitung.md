@@ -1,14 +1,14 @@
 # Anleitung: dein erstes Spiel
 
-Am Ende hast du ein kleines Spiel, in dem eine Figur Münzen sammelt. Du
-brauchst nur Grundkenntnisse in C. Lege die Datei `examples/meinspiel.c` an
+Du beginnst mit reinen Tiles, steuerst sie mit der Maus und fügst dann, wenn du
+möchtest, Figuren hinzu. Du brauchst nur Grundkenntnisse in C. Lege die Datei `examples/meinspiel.c` an
 und starte sie nach jedem Schritt mit:
 
 ```sh
 make run GAME=meinspiel
 ```
 
-## 1. Fenster und Welt
+## 1. Fenster und Tiles
 
 ```c
 #include "iso.h"
@@ -17,21 +17,80 @@ int main(void)
 {
     if (!iso_open("Mein Spiel", 1280, 720))
         return 1;
-    iso_world_natural(42);
 
     while (iso_frame()) {
         // Hier steht, was in jedem Bild passiert.
+        iso_mouse_camera(ISO_MOUSE_LEFT);     // ziehen bewegt, Mausrad zoomt
     }
     iso_close();
     return 0;
 }
 ```
 
-`iso_frame()` zeigt das fertige Bild an und beginnt das nächste. Die Funktion
-gibt `false` zurück, sobald das Fenster geschlossen wird. Die Zahl 42 ist der
-**Seed**: Derselbe Seed ergibt immer dieselbe Welt.
+Du siehst eine erzeugte Landschaft aus Tiles, sonst nichts. Figuren gibt es
+erst, wenn du selbst welche einfügst.
 
-## 2. Eine Figur
+`iso_frame()` zeigt das fertige Bild an und beginnt das nächste. Die Funktion
+gibt `false` zurück, sobald das Fenster geschlossen wird.
+
+## 2. Die Umgebung wählen
+
+Rufe eine dieser Funktionen nach `iso_open` auf:
+
+```c
+iso_world_natural(7);           // andere Landschaft
+iso_world_empty();              // leer, nur der Hintergrund
+iso_world_flat(1, ISO_GRASS);   // endlose Wiese
+```
+
+Die Zahl bei `iso_world_natural` ist der **Seed**: Derselbe Seed ergibt immer
+dieselbe Landschaft. Ohne Aufruf nimmt die Engine den Seed 42.
+
+In der leeren Umgebung setzt du alle Tiles selbst. Ein Schachbrett auf
+dunklem Grund:
+
+```c
+iso_world_empty();
+iso_sky(iso_rgb(40, 44, 58));                 // Hintergrundfarbe
+for (int x = -4; x < 4; x++)
+    for (int y = -4; y < 4; y++)
+        iso_set(x, y, 0, (x + y) % 2 ? ISO_STONE : ISO_SNOW);
+```
+
+## 3. Mit der Maus steuern
+
+`iso_pick` sagt dir, auf welches Tile die Maus zeigt. Zeigt sie ins Leere,
+liefert `iso_mouse_cell` die passende Stelle auf einer Ebene deiner Wahl. So
+kannst du auch in einer leeren Umgebung bauen. Das gehört in die Schleife:
+
+```c
+iso_mouse_camera(ISO_MOUSE_MIDDLE);           // links ist jetzt zum Bauen da
+
+IsoHit ziel;
+bool getroffen = iso_pick(&ziel);
+if (!getroffen) {
+    iso_mouse_cell(0, &ziel.nx, &ziel.ny);    // Ebene z = 0
+    ziel.nz = 0;
+}
+iso_mark(ziel.nx, ziel.ny, ziel.nz, ISO_WHITE);           // Rahmen zeigen
+if (iso_pressed(ISO_MOUSE_LEFT))
+    iso_set(ziel.nx, ziel.ny, ziel.nz, ISO_STONE);        // setzen
+if (getroffen && iso_pressed(ISO_MOUSE_RIGHT))
+    iso_set(ziel.x, ziel.y, ziel.z, ISO_AIR);             // abbauen
+
+if (iso_pressed(ISO_F5))
+    iso_save("welt.iso");
+if (iso_pressed(ISO_F9))
+    iso_load("welt.iso");
+```
+
+Das fertige Programm dazu ist [blank.c](../examples/blank.c). Für eine ganz
+eigene Kamera nimmst du `iso_mouse_dx()`, `iso_mouse_dy()`, `iso_wheel()` und
+`iso_camera_move()`.
+
+Wenn du kein Spiel mit Figuren willst, bist du hier fertig.
+
+## 4. Eine Figur einfügen
 
 Bilder kannst du als PNG laden (`iso_sprite("held.png")`) oder direkt im Code
 malen. Beim Malen ist jedes Zeichen ein Pixel, und die Palette ordnet den
@@ -85,7 +144,7 @@ Eine Figur ist eine **Entity**. Schwerkraft, Kollision und Zeichnen übernimmt
 die Engine. Ihre Felder kannst du jederzeit lesen und ändern, zum Beispiel
 `held->z = 60` oder `held->gravity = 5`.
 
-## 3. Münzen sammeln
+## 5. Münzen sammeln
 
 Mit `kind` gibst du Entities eine selbst gewählte Sorte. Danach kannst du nach
 dieser Sorte suchen, sie zählen oder in einer Schleife durchgehen.
@@ -151,27 +210,29 @@ int main(void)
 Text, Rechtecke und Knöpfe gelten immer nur für das aktuelle Bild. Rufe sie
 deshalb in jedem Durchlauf der Schleife neu auf.
 
-## 4. Die Welt verändern
+## 6. Die Figur mit der Maus steuern
 
-`iso_pick` sagt dir, auf welchen Block die Maus zeigt. Setze das in die
-Schleife ein, um zu bauen:
+Statt `iso_walk` kannst du die Figur auch dorthin laufen lassen, wohin man
+klickt. Lege vor der Schleife das Ziel an:
 
 ```c
-IsoHit ziel;
-if (iso_pick(&ziel)) {
-    iso_mark(ziel.x, ziel.y, ziel.z, ISO_WHITE);              // Rahmen zeigen
-    if (iso_pressed(ISO_MOUSE_LEFT))
-        iso_set(ziel.nx, ziel.ny, ziel.nz, ISO_STONE);        // davor setzen
-    if (iso_pressed(ISO_MOUSE_RIGHT))
-        iso_set(ziel.x, ziel.y, ziel.z, ISO_AIR);             // abbauen
-}
-if (iso_pressed(ISO_F5))
-    iso_save("welt.iso");
-if (iso_pressed(ISO_F9))
-    iso_load("welt.iso");
+float ziel_x = held->x, ziel_y = held->y;
 ```
 
-## 5. Gegner
+Und in der Schleife, anstelle von `iso_walk`:
+
+```c
+IsoHit klick;
+if (iso_pressed(ISO_MOUSE_LEFT) && iso_pick(&klick)) {
+    ziel_x = klick.x + 0.5f;
+    ziel_y = klick.y + 0.5f;
+}
+iso_go_to(held, ziel_x, ziel_y, 5);
+```
+
+`iso_go_to` läuft geradeaus und sucht keinen Weg um Hindernisse herum.
+
+## 7. Gegner
 
 Gegner sind Entities, denen du selbst eine Bewegung gibst. Dieser hier läuft
 auf die Figur zu, sobald sie näher als 8 Blöcke ist:
@@ -186,8 +247,6 @@ iso_each(e, GEGNER) {
         iso_jump(e, 1.5f);
 }
 ```
-
-`iso_go_to` läuft geradeaus und sucht keinen Weg um Hindernisse herum.
 
 ## Wie geht es weiter?
 

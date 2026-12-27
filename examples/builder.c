@@ -41,11 +41,9 @@ int main(void)
             if (iso_pressed(ISO_MOUSE_RIGHT))
                 iso_set(hit.x, hit.y, hit.z, ISO_AIR);
         }
-        if (iso_down(ISO_MOUSE_MIDDLE))
-            iso_camera_move(-iso_mouse_dx(), -iso_mouse_dy());
+        iso_mouse_camera(ISO_MOUSE_MIDDLE);
         float s = 700 * iso_dt();
         iso_camera_move((float)(iso_down('d') - iso_down('a')) * s, (float)(iso_down('s') - iso_down('w')) * s);
-        iso_zoom_step(iso_wheel());
 
         for (int i = 0; i < CHOICES; i++) {
             float x = 14 + 60 * (float)i, y = (float)iso_height() - 66;

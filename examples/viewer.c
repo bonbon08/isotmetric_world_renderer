@@ -32,12 +32,11 @@ int main(int argc, char **argv)
         int dx = (iso_down('d') || iso_down(ISO_RIGHT)) - (iso_down('a') || iso_down(ISO_LEFT));
         int dy = (iso_down('s') || iso_down(ISO_DOWN)) - (iso_down('w') || iso_down(ISO_UP));
         iso_camera_move((float)dx * speed, (float)dy * speed);
-        if (iso_down(ISO_MOUSE_LEFT))
-            iso_camera_move(-iso_mouse_dx(), -iso_mouse_dy());
+        iso_mouse_camera(ISO_MOUSE_LEFT);
         if (getenv("ISO_BENCH"))
             iso_camera_move(12, 6);
 
-        iso_zoom_step(iso_wheel() + iso_pressed('+') - iso_pressed('-'));
+        iso_zoom_step(iso_pressed('+') - iso_pressed('-'));
         if (iso_pressed('r')) {
             iso_world_natural(++seed);
             go_to_land();

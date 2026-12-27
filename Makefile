@@ -1,10 +1,10 @@
 # make            engine library and all examples
-# make run        start an example: make run GAME=islands
+# make run        start an example: make run GAME=hello
 # make check      all tests
 # Every examples/NAME.c becomes the program build/NAME.
 CC      ?= cc
 CFLAGS  ?= -O3 -march=native -g
-GAME    ?= islands
+GAME    ?= hello
 B       ?= build
 ALL     := -std=c11 -Wall -Wextra -MMD -MP -Iinclude $(CFLAGS) $(shell pkg-config --cflags sdl3 gl)
 LIBS    := $(shell pkg-config --libs sdl3 gl) -lm

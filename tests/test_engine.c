@@ -162,6 +162,19 @@ int main(int argc, char **argv)
         puts("set ISO_FRAMES to run without a window");
         return 2;
     }
+    // Without any setup: generated land in view and no entities.
+    CHECK(iso_open("default", 320, 200));
+    frames(2);
+    CHECK(iso_count(ISO_ANY) == 0);
+    int lx = 0, ly = 0;
+    iso_find_land(&lx, &ly);
+    CHECK(iso_get(lx, ly, 0) != ISO_AIR);
+    float cx, cy;
+    iso_project((float)lx, (float)ly, iso_ground(lx, ly), &cx, &cy);
+    CHECK(fabsf(cx - 160) < 2 && fabsf(cy - 100) < 2);
+    CHECK(iso_block((IsoBlockDef){ .tile = 5 }) == ISO_AIR);    // the world exists
+    iso_close();
+
     CHECK(iso_open("test", 320, 200));
     iso_zoom(1);
 
@@ -186,8 +199,17 @@ int main(int argc, char **argv)
     float sx, sy;
     iso_project((float)hit.x + 0.5f, (float)hit.y + 0.5f, 5, &sx, &sy);
     CHECK(fabsf(sx) <= 8 && fabsf(sy) <= 4);
+    int mx, my;                                     // agrees with iso_pick
+    iso_mouse_cell(4, &mx, &my);
+    CHECK(mx == hit.x && my == hit.y);
     iso_world_empty();
     CHECK(!iso_pick(&hit));
+    iso_mouse_cell(-3, &mx, &my);
+    iso_mouse_cell(0, &mx, &my);
+    iso_project((float)mx + 0.5f, (float)my + 0.5f, 1, &sx, &sy);
+    CHECK(fabsf(sx) <= 8 && fabsf(sy) <= 4);
+    iso_set(mx, my, 0, ISO_STONE);                  // a tile placed there is hit
+    CHECK(iso_pick(&hit) && hit.x == mx && hit.y == my && hit.z == 0);
 
     iso_quit();
     CHECK(!iso_frame());

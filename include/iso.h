@@ -5,16 +5,14 @@
 //     int main(void)
 //     {
 //         iso_open("My game", 1280, 720);
-//         iso_world_natural(42);
-//         IsoEntity *hero = iso_spawn(iso_sprite("hero.png"), 0, 0);
-//         iso_follow(hero);
-//         while (iso_frame()) {
-//             iso_walk(hero, 5);
-//             if (iso_pressed(' '))
-//                 iso_jump(hero, 1.5f);
-//         }
+//         while (iso_frame())
+//             iso_mouse_camera(ISO_MOUSE_LEFT);
 //         iso_close();
 //     }
+//
+// This shows a generated landscape of tiles and nothing else. Call
+// iso_world_empty() for a blank one; entities appear only if you iso_spawn()
+// them.
 //
 // World units are blocks: x runs to the lower right of the screen, y to the
 // lower left, z up. Screen units are pixels from the top left corner.
@@ -111,9 +109,10 @@ IsoBlock iso_block(IsoBlockDef def);
 // ------------------------------------------------------------------- world
 
 // Creating a world replaces the current one and forgets all changes to it.
+// If you create none, you get iso_world_natural(42).
 void iso_world_natural(uint32_t seed);
 void iso_world_flat(int height, IsoBlock block);   // top surface at z = height
-void iso_world_empty(void);
+void iso_world_empty(void);                        // blank, just the sky colour
 
 // Your own generator. It fills one column, column[0] is the bottom; all
 // blocks start as air. It is called from several threads at once and must
@@ -206,12 +205,17 @@ IsoEntity *iso_nearest(const IsoEntity *e, int kind, float max_distance);
 
 // ------------------------------------------------------------------ camera
 
+// Until you move the camera, it looks at land close to 0, 0.
+
 void  iso_follow(const IsoEntity *e);         // NULL stops following
 void  iso_camera(float x, float y, float z);  // look at a point
 void  iso_camera_move(float dx, float dy);    // by screen pixels
 void  iso_zoom(float zoom);                   // 0.5, 1, 2, 3, 4, 5, 6 or 8
 void  iso_zoom_step(int steps);               // in (+) or out (-)
 float iso_get_zoom(void);
+// Ready-made mouse control, call it every frame: drag with this mouse
+// button to move, turn the wheel to zoom. While following an entity it only zooms.
+void  iso_mouse_camera(int button);
 void  iso_light(IsoColor c);                  // tints the world, e.g. night
 void  iso_sky(IsoColor c);                    // background
 
@@ -243,6 +247,9 @@ typedef struct {
 } IsoHit;
 
 bool iso_pick(IsoHit *hit);      // false if the mouse points at the sky
+// The cell of layer z whose top is under the mouse. Works without any blocks,
+// so it can place the first tiles in an empty world.
+void iso_mouse_cell(int z, int *x, int *y);
 
 // ---------------------------------------------- drawing on top of the world
 

@@ -94,6 +94,10 @@ die Nummern 0 bis 23, gezählt von links nach rechts und von oben nach unten.
 
 ## Welt
 
+Erzeugst du keine Welt, nimmt die Engine `iso_world_natural(42)`. Das passiert
+spätestens beim ersten `iso_frame()` oder schon beim ersten Zugriff auf die Welt,
+etwa mit `iso_set` oder `iso_spawn`.
+
 Eine neue Welt ersetzt die alte. Entities bleiben dabei bestehen; mit
 `iso_remove_all()` entfernst du sie.
 
@@ -101,7 +105,7 @@ Eine neue Welt ersetzt die alte. Entities bleiben dabei bestehen; mit
 |---|---|
 | `void iso_world_natural(seed)` | Endlose Landschaft mit Inseln, Flüssen, Bergen und Wäldern |
 | `void iso_world_flat(höhe, block)` | Endlose Ebene, ihre Oberfläche liegt bei `z = höhe` |
-| `void iso_world_empty()` | Leere Welt zum Selberbauen |
+| `void iso_world_empty()` | Leere Umgebung ohne Landschaft. Du siehst nur die Farbe von `iso_sky` und selbst gesetzte Blöcke. |
 | `void iso_world_custom(funktion, daten)` | Eigener Generator, siehe unten |
 | `IsoBlock iso_get(x, y, z)` | Block an dieser Stelle; außerhalb der Welt `ISO_AIR` |
 | `bool iso_set(x, y, z, block)` | Setzt einen Block. `false`, wenn `z` außerhalb liegt. |
@@ -167,6 +171,8 @@ Einzelbilder schreibst du untereinander in dasselbe Feld.
 
 ## Entities
 
+Von selbst entstehen keine Entities, du fügst sie alle selbst ein.
+
 `IsoEntity *iso_spawn(sprite, x, y)` stellt eine Entity auf den Boden. Der
 Zeiger bleibt gültig, bis du sie mit `iso_remove` entfernst. Setze ihn danach
 auf `NULL` oder benutze ihn nicht mehr.
@@ -224,6 +230,9 @@ Animation läuft dann einfach weiter.
 
 ## Kamera und Licht
 
+Solange du die Kamera nicht selbst bewegst, schaut sie auf Land nahe (0, 0), in
+anderen als natürlichen Welten genau auf (0, 0).
+
 | Funktion | Bedeutung |
 |---|---|
 | `void iso_follow(e)` | Folgt weich einer Entity. `NULL` hört auf. |
@@ -232,6 +241,7 @@ Animation läuft dann einfach weiter.
 | `void iso_zoom(zoom)` | 0.5, 1, 2, 3, 4, 5, 6 oder 8; Standard 3 |
 | `void iso_zoom_step(stufen)` | Näher (+) oder weiter weg (-), gut mit `iso_wheel()` |
 | `float iso_get_zoom()` | Aktueller Zoom |
+| `void iso_mouse_camera(maustaste)` | Fertige Maussteuerung: Ziehen mit dieser Taste bewegt, das Mausrad zoomt auf den Mauszeiger. In jedem Bild aufrufen. Während `iso_follow` zoomt sie nur. |
 | `void iso_light(farbe)` | Färbt die Welt, zum Beispiel dunkelblau für Nacht |
 | `void iso_sky(farbe)` | Hintergrund |
 
@@ -248,6 +258,7 @@ Bei sehr großen Fenstern begrenzt die Engine, wie weit man herauszoomen kann.
 | `float iso_mouse_dx()`, `float iso_mouse_dy()` | Mausbewegung seit dem letzten Bild |
 | `int iso_wheel()` | Schritte am Mausrad, nach oben positiv |
 | `bool iso_pick(&hit)` | Block unter der Maus. `false`, wenn dort nur Himmel ist. |
+| `void iso_mouse_cell(z, &x, &y)` | Zelle der Ebene `z`, deren Oberseite unter der Maus liegt. Geht auch, wo noch kein Block ist. |
 
 Tasten sind einfache Zeichen wie `'a'`, `'1'` oder `' '`. Dazu kommen
 `ISO_LEFT` `ISO_RIGHT` `ISO_UP` `ISO_DOWN` `ISO_ENTER` `ISO_ESCAPE` `ISO_TAB`

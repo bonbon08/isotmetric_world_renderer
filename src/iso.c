@@ -31,6 +31,7 @@ static struct {
     double x, y;              // screen centre in unzoomed pixels
     int zoom;
     const IsoEntity *follow;
+    bool placed;              // by the game; otherwise each world picks a view
 } cam = { .zoom = 3 };
 static View view;
 static IsoColor sky = { 110, 170, 220, 255 }, light = { 255, 255, 255, 255 };
@@ -38,6 +39,11 @@ static IsoColor sky = { 110, 170, 220, 255 }, light = { 255, 255, 255, 255 };
 static bool down[ISO_KEY_COUNT], pressed[ISO_KEY_COUNT], released[ISO_KEY_COUNT];
 static float mouse_x, mouse_y, mouse_dx, mouse_dy, wheel_rest;
 static int wheel;
+// Mouse movement of this frame while each button was held.
+static struct { float x, y; } drag[3];
+
+static int block_count = ISO_BUILTIN_BLOCKS;
+static bool have_world, view_pending;
 
 // --------------------------------------------------------------- camera
 
@@ -75,6 +81,7 @@ void iso_camera(float x, float y, float z)
 {
     cam.x = 8.0 * ((double)x - (double)y);
     cam.y = 4.0 * ((double)x + (double)y) - 8.0 * (double)z;
+    cam.placed = true;
     update_view();
 }
 
@@ -82,7 +89,23 @@ void iso_camera_move(float dx, float dy)
 {
     cam.x += (double)(dx / zooms[cam.zoom]);
     cam.y += (double)(dy / zooms[cam.zoom]);
+    cam.placed = true;
     update_view();
+}
+
+void iso_mouse_camera(int button)
+{
+    int b = button - ISO_MOUSE_LEFT;
+    if (!cam.follow && b >= 0 && b < 3 && (drag[b].x != 0 || drag[b].y != 0))
+        iso_camera_move(-drag[b].x, -drag[b].y);
+    if (!wheel)
+        return;
+    float mx = mouse_x - (float)width / 2, my = mouse_y - (float)height / 2;
+    float before = zooms[cam.zoom];
+    iso_zoom_step(wheel);
+    float k = zooms[cam.zoom] / before - 1;
+    if (!cam.follow && k != 0)            // keep the point under the mouse
+        iso_camera_move(mx * k, my * k);
 }
 
 void iso_follow(const IsoEntity *e)
@@ -177,6 +200,7 @@ static void poll_input(void)
 {
     memset(pressed, 0, sizeof pressed);
     memset(released, 0, sizeof released);
+    memset(drag, 0, sizeof drag);
     mouse_dx = mouse_dy = 0;
     wheel = 0;
     float density = window ? SDL_GetWindowPixelDensity(window) : 1;
@@ -210,6 +234,11 @@ static void poll_input(void)
             mouse_y = ev.motion.y * density;
             mouse_dx += ev.motion.xrel * density;
             mouse_dy += ev.motion.yrel * density;
+            for (int i = 0; i < 3; i++)
+                if (down[ISO_MOUSE_LEFT + i]) {
+                    drag[i].x += ev.motion.xrel * density;
+                    drag[i].y += ev.motion.yrel * density;
+                }
             break;
         case SDL_EVENT_MOUSE_WHEEL:
             // Touchpads send fractions; collect them to whole steps.
@@ -233,6 +262,14 @@ bool iso_button(float x, float y, float w, float h, const char *label)
     if (clicked)
         pressed[ISO_MOUSE_LEFT] = false;  // the game behind does not see it
     return clicked;
+}
+
+void iso_mouse_cell(int z, int *x, int *y)
+{
+    double diff = (view.left + (double)mouse_x / (double)zooms[cam.zoom]) / 8;
+    double sum = (view.top + (double)mouse_y / (double)zooms[cam.zoom] + 8.0 * (z + 1)) / 4;
+    *x = (int)ceil((sum + diff) / 2) - 1;
+    *y = (int)ceil((sum - diff) / 2) - 1;
 }
 
 bool iso_pick(IsoHit *hit)
@@ -314,6 +351,7 @@ bool iso_open(const char *title, int w, int h)
     now_time = 0;
     dt = fps = 0;
     iso_camera(0, 0, ISO_SEA);
+    cam.placed = false;
     set_zoom(cam.zoom);
     return true;
 
@@ -374,10 +412,33 @@ static void finish_frame(void)
         SDL_GL_SwapWindow(window);
 }
 
+// A game that creates no world gets the generated one.
+static void ensure_world(void)
+{
+    if (is_open && !have_world)
+        iso_world_natural(42);
+}
+
+// Shows something sensible until the game moves the camera itself.
+static void place_camera(void)
+{
+    view_pending = false;
+    if (cam.placed)
+        return;
+    int x = 0, y = 0;
+    if (map_world()->kind == WORLD_NATURAL)
+        iso_find_land(&x, &y);
+    iso_camera((float)x, (float)y, iso_ground(x, y));
+    cam.placed = false;
+}
+
 bool iso_frame(void)
 {
     if (!is_open)
         return false;
+    ensure_world();
+    if (view_pending)
+        place_camera();
     if (started)
         finish_frame();
     if (!running)
@@ -409,7 +470,8 @@ void iso_close(void)
 {
     if (!is_open)
         return;
-    is_open = false;
+    is_open = have_world = view_pending = false;
+    block_count = ISO_BUILTIN_BLOCKS;
     entity_quit();
     audio_quit();
     if (gl) {
@@ -451,9 +513,6 @@ float iso_random(float lo, float hi) { return lo + (hi - lo) * SDL_randf(); }
 
 // ---------------------------------------------------------------- world
 
-static int block_count = ISO_BUILTIN_BLOCKS;
-static bool have_world;
-
 IsoBlock iso_block(IsoBlockDef d)
 {
     if (have_world) {
@@ -484,7 +543,7 @@ static void set_world(WorldDesc w)
         SDL_Log("iso: call iso_open() before creating a world");
         return;
     }
-    have_world = true;
+    have_world = view_pending = true;
     map_reset(&w);
     stream_reset();
 }
@@ -505,8 +564,18 @@ void iso_world_custom(IsoColumnFn fn, void *user)
 
 float iso_noise(uint32_t seed, float x, float y) { return world_noise(seed, (double)x, (double)y); }
 
-IsoBlock iso_get(int x, int y, int z) { return is_open ? map_get(x, y, z) : ISO_AIR; }
-bool iso_set(int x, int y, int z, IsoBlock b) { return is_open && map_set(x, y, z, b, stream_touch); }
+IsoBlock iso_get(int x, int y, int z)
+{
+    ensure_world();
+    return is_open ? map_get(x, y, z) : ISO_AIR;
+}
+
+bool iso_set(int x, int y, int z, IsoBlock b)
+{
+    ensure_world();
+    return is_open && map_set(x, y, z, b, stream_touch);
+}
+
 bool iso_solid(int x, int y, int z) { return !world_blocks[iso_get(x, y, z)].passable; }
 
 void iso_fill(int x0, int y0, int z0, int x1, int y1, int z1, IsoBlock b)
@@ -563,6 +632,7 @@ void iso_find_land(int *x, int *y)
 
 bool iso_save(const char *path)
 {
+    ensure_world();
     if (is_open && map_save(path))
         return true;
     SDL_Log("iso: cannot save %s: %s", path, SDL_GetError());
@@ -572,7 +642,7 @@ bool iso_save(const char *path)
 bool iso_load(const char *path)
 {
     if (is_open && map_load(path)) {
-        have_world = true;
+        have_world = view_pending = true;
         stream_reset();
         return true;
     }
