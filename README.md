@@ -1,5 +1,7 @@
 # iso – kleine Spiel-Engine für isometrische Blockwelten in C
 
+**Deutsch** | [English](README.en.md)
+
 ![Der Standard: eine erzeugte Landschaft aus Tiles](docs/bilder/landschaft.png)
 
 Von Haus aus zeigt die Engine nur isometrische Tiles: eine endlose, erzeugte
