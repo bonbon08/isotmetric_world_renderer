@@ -67,8 +67,8 @@ For your own game, create `examples/mygame.c` and start it with `make run GAME=m
 
 ## Documentation
 
-The detailed documents are in German:
+More documentation:
 
-- [Guide](docs/anleitung.md): step by step to your first game
-- [Reference](docs/referenz.md): all functions
-- [Development](docs/entwicklung.md): engine structure, tests, profiling
+- [Guide](docs/en/tutorial.md): step by step to your first game
+- [Reference](docs/en/reference.md): all functions
+- [Development](docs/en/development.md): engine structure, tests, profiling
